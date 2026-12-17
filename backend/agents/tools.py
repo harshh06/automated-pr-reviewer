@@ -1,7 +1,7 @@
 from contextvars import ContextVar
 
-from embeddings import search
-from ingestion import fetch_specific_files, gh_client, IGNORED_DIRS, is_allowed
+from retrieval.embeddings import search
+from retrieval.ingestion import fetch_specific_files, gh_client, IGNORED_DIRS, is_allowed
 import os
 
 # Async-safe per-request context (each asyncio.Task inherits a snapshot)

@@ -145,13 +145,13 @@ You need two terminal windows to run both the web server and the worker locally:
 **Terminal 1 — FastAPI Server**
 ```bash
 cd backend
-uvicorn main:app --reload --port 8080
+uvicorn app.main:app --reload --port 8080
 ```
 
 **Terminal 2 — Celery Worker**
 ```bash
 cd backend
-PYTHONPATH=$(pwd) celery -A celery_app worker --loglevel=info --concurrency=2
+PYTHONPATH=$(pwd) celery -A infra.celery_app worker --loglevel=info --concurrency=2
 ```
 
 Expose your local server with ngrok for webhook testing:
@@ -169,18 +169,25 @@ Then add `https://your-ngrok-url/webhook` as a webhook in your GitHub repo setti
 ```
 automated-pr-reviewer/
 ├── backend/
-│   ├── agent.py         # LangGraph multi-agent orchestration
-│   ├── celery_app.py    # Celery and Redis broker configuration
-│   ├── embeddings.py    # Pinecone store/search (all vector DB code)
-│   ├── ingestion.py     # GitHub file fetching + chunking
-│   ├── llm_client.py    # All LLM-specific code (swap Gemini↔Claude here)
-│   ├── main.py          # FastAPI app, entry point
-│   ├── quota.py         # Redis-backed atomic daily rate limiting
-│   ├── redis_client.py  # Centralized Redis connection manager
-│   ├── retry_utils.py   # Centralized Gemini API retry & backoff logic
-│   ├── tasks.py         # Celery task definitions (ingest, review)
-│   ├── tools.py         # search_codebase, read_file, grep_code
-│   ├── webhooks.py      # Webhook verification + Redis queueing
+│   ├── app/
+│   │   ├── main.py          # FastAPI app, entry point
+│   │   └── webhooks.py      # Webhook verification + Redis queueing
+│   ├── agents/
+│   │   ├── agent.py         # LangGraph multi-agent orchestration
+│   │   ├── llm_client.py    # All LLM-specific code (swap Gemini↔Claude here)
+│   │   └── tools.py         # search_codebase, read_file, grep_code
+│   ├── retrieval/
+│   │   ├── embeddings.py    # Pinecone store/search (all vector DB code)
+│   │   └── ingestion.py     # GitHub file fetching + chunking
+│   ├── infra/
+│   │   ├── celery_app.py    # Celery and Redis broker configuration
+│   │   ├── quota.py         # Redis-backed atomic daily rate limiting
+│   │   ├── redis_client.py  # Centralized Redis connection manager
+│   │   └── tasks.py         # Celery task definitions (ingest, review)
+│   ├── shared/
+│   │   ├── retry_utils.py   # Centralized Gemini API retry & backoff logic
+│   │   └── utils.py         # Shared helpers (namespace derivation)
+│   ├── tests/               # Unit tests and manual debug scripts
 │   ├── requirements.txt
 │   └── .env
 ├── Dockerfile           # Multi-process container (uvicorn + celery)

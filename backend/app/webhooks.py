@@ -6,10 +6,12 @@ from pydantic import BaseModel
 from typing import Optional, List
 from github import Github, Auth
 
-from redis_client import redis_client
-from quota import check_user_quota, MAX_PRS_PER_USER
-from ingestion import fetch_all_files, fetch_specific_files, chunk_files
-from embeddings import get_namespace, store_chunks, delete_file_chunks, has_namespace
+from infra.redis_client import redis_client
+from infra.quota import check_user_quota, MAX_PRS_PER_USER
+from retrieval.ingestion import fetch_all_files, fetch_specific_files, chunk_files
+from retrieval.embeddings import store_chunks, delete_file_chunks, has_namespace
+
+from shared.utils import get_namespace
 
 webhook_router = APIRouter()
 
@@ -215,7 +217,7 @@ async def github_webhook(
                         "_This usually takes 1-3 minutes. If the AI service is experiencing high load, your review is safely queued and will post automatically._"
                     )
                     
-                    from tasks import ingest_task
+                    from infra.tasks import ingest_task
                     ingest_task.delay(repo_full_name, pr_number, files_changed, sha, installation_id, temp_comment.id)
                     print(
                         f"[Webhook] Enqueued ingest_task for PR#{pr_number} "

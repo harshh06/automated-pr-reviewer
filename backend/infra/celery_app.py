@@ -18,9 +18,9 @@ from dotenv import load_dotenv
 # We must explicitly load .env here so REDIS_URL and other vars are available.
 load_dotenv()
 
-# Ensure the backend directory is on sys.path so forked worker subprocesses
-# can import project modules (ingestion, embeddings, tools, etc.)
-_backend_dir = os.path.dirname(os.path.abspath(__file__))
+# Ensure the backend root (parent of infra/) is on sys.path so forked worker
+# subprocesses can import project packages (retrieval, agents, shared, etc.)
+_backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
@@ -30,7 +30,7 @@ celery_app = Celery(
     "pr_reviewer",
     broker=REDIS_URL,
     backend=REDIS_URL,
-    include=["tasks"],
+    include=["infra.tasks"],
 )
 
 celery_app.conf.update(

@@ -2,7 +2,7 @@ from google import genai
 from google.genai import types
 import os
 from dotenv import load_dotenv
-from retry_utils import call_with_gemini_retry
+from shared.retry_utils import call_with_gemini_retry
 
 load_dotenv()
 api_key = os.getenv("GEMINI_API_KEY")

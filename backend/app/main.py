@@ -7,10 +7,10 @@ import os
 load_dotenv()
 
 # Import our LLM adapter (this is the ONLY file we'll need to swap for Claude)
-from llm_client import call_llm
+from agents.llm_client import call_llm
 
 # Import the webhooks router
-from webhooks import webhook_router
+from app.webhooks import webhook_router
 
 app = FastAPI()
 

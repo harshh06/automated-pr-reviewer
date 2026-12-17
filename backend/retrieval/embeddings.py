@@ -5,7 +5,7 @@ from pinecone import Pinecone
 from google import genai
 import os
 from dotenv import load_dotenv
-from retry_utils import call_with_gemini_retry
+from shared.retry_utils import call_with_gemini_retry
 
 load_dotenv()
 
@@ -23,9 +23,6 @@ if pc:
 gemini_api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
 gemini_client = genai.Client(api_key=gemini_api_key) if gemini_api_key else None
 
-def get_namespace(repo_url: str) -> str:
-    # "https://github.com/user/repo" → "user_repo"
-    return repo_url.replace("https://github.com/", "").replace("/", "_")
 
 def embed(texts: list[str]) -> list[list[float]]:
     if not gemini_client:

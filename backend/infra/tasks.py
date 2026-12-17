@@ -22,14 +22,15 @@ from celery import Task
 from celery.utils.log import get_task_logger
 
 # Celery forks worker subprocesses — they don't inherit the main process sys.path.
-# Insert the backend directory explicitly so all project modules are importable.
-_backend_dir = os.path.dirname(os.path.abspath(__file__))
+# Insert the backend root (parent of infra/) so all project packages are importable.
+_backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
 
-from celery_app import celery_app
-from redis_client import redis_client
+from shared.utils import get_namespace
+from infra.celery_app import celery_app
+from infra.redis_client import redis_client
 
 logger = get_task_logger(__name__)
 
@@ -44,7 +45,7 @@ BASE_BACKOFF = 2  # seconds — doubled each retry (2, 4, 8, 16, 32...)
 
 def _get_github_client(installation_id):
     """Inline import to avoid circular deps at module load time."""
-    from webhooks import get_github_client
+    from app.webhooks import get_github_client
     return get_github_client(installation_id)
 
 
@@ -77,8 +78,9 @@ def ingest_task(
     Step 1: Ingest repo files into Pinecone.
     On success, chains to review_task automatically.
     """
-    from ingestion import fetch_all_files, fetch_specific_files, chunk_files
-    from embeddings import get_namespace, store_chunks, delete_file_chunks, has_namespace
+    from retrieval.ingestion import fetch_all_files, fetch_specific_files, chunk_files
+    from retrieval.embeddings import store_chunks, delete_file_chunks, has_namespace
+
 
     repo_url = f"https://github.com/{repo_full_name}"
     namespace = get_namespace(repo_url)
@@ -149,8 +151,7 @@ def review_task(
     Retries up to 10x on Gemini failures — spans ~30 minutes via exponential backoff.
     Ingestion is NEVER re-run here, even on retry.
     """
-    from agent import run_agents_in_parallel
-    from embeddings import get_namespace
+    from agents.agent import run_agents_in_parallel
     from github import GithubException
     from google.genai.errors import ClientError, ServerError
 

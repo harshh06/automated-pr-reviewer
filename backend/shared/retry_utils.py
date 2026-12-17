@@ -3,7 +3,7 @@ retry_utils.py
 Shared retry helper for all Gemini API calls.
 
 Usage:
-    from retry_utils import call_with_gemini_retry
+    from shared.retry_utils import call_with_gemini_retry
     result = call_with_gemini_retry(client.models.generate_content, model=..., contents=...)
 """
 import re

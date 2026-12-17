@@ -1,7 +1,12 @@
 import os
+import sys
+
+# Make sure the backend root (parent of tests/) is on the path when running from anywhere
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from pinecone import Pinecone
 from google import genai
-from embeddings import search
+from retrieval.embeddings import search
 
 # The repository namespace where we stored your repo contents
 namespace = "harshh06_my-journal"

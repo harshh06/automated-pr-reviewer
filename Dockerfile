@@ -20,4 +20,4 @@ COPY backend/ .
 # startup.sh runs both the FastAPI web server and the Celery worker in the same container.
 # The '&' sends uvicorn to the background; Celery runs in the foreground (holds the container alive).
 # Both share the same environment variables (REDIS_URL, GEMINI_API_KEY, etc.) injected by Cloud Run.
-CMD uvicorn main:app --host 0.0.0.0 --port ${PORT} & celery -A celery_app worker --loglevel=info --concurrency=2
+CMD uvicorn app.main:app --host 0.0.0.0 --port ${PORT} & celery -A infra.celery_app worker --loglevel=info --concurrency=2

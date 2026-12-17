@@ -1,5 +1,11 @@
 import asyncio
-from agent import run_agents_in_parallel
+import os
+import sys
+
+# Make sure the backend root (parent of tests/) is on the path when running from anywhere
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from agents.agent import run_agents_in_parallel
 
 async def debug_orchestrator():
     repo_url = "https://github.com/harshh06/my-journal"

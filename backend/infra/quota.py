@@ -11,7 +11,7 @@ concurrent requests. EXPIRE sets a 24-hour TTL so quotas auto-reset daily
 without any cron job or manual reset logic.
 """
 import os
-from redis_client import redis_client
+from infra.redis_client import redis_client
 
 MAX_PRS_PER_USER = 2
 MAX_TOTAL_PRS = 50

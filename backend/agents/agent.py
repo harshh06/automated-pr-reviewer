@@ -4,9 +4,9 @@ import operator
 import asyncio
 import copy
 
-from llm_client import call_llm, parse_tool_call, format_tool_result, get_raw_model_content
-from tools import agent_tools, set_tool_context
-from embeddings import get_namespace
+from agents.llm_client import call_llm, parse_tool_call, format_tool_result, get_raw_model_content
+from agents.tools import agent_tools, set_tool_context
+from shared.utils import get_namespace
 
 class AgentState(TypedDict):
     messages: Annotated[list, operator.add]
