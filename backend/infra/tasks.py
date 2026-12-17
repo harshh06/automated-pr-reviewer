@@ -28,7 +28,7 @@ if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
 
-from shared.utils import get_namespace
+from shared.utils import build_pr_diff, get_namespace
 from infra.celery_app import celery_app
 from infra.redis_client import redis_client
 
@@ -47,14 +47,6 @@ def _get_github_client(installation_id):
     """Inline import to avoid circular deps at module load time."""
     from app.webhooks import get_github_client
     return get_github_client(installation_id)
-
-
-def _build_pr_diff_overview(files_changed: list) -> str:
-    """Reconstruct the unified diff string from stored file metadata."""
-    overview = ""
-    for file_data in files_changed:
-        overview += f"\n--- {file_data['filename']} ---\n{file_data.get('patch', 'No diff extracted')}\n"
-    return overview
 
 
 # ── Task 1: Ingestion ─────────────────────────────────────────────────────────
@@ -157,7 +149,7 @@ def review_task(
 
     repo_url = f"https://github.com/{repo_full_name}"
     namespace = get_namespace(repo_url)
-    pr_diff = _build_pr_diff_overview(files_changed)
+    pr_diff = build_pr_diff(files_changed)
     attempt = self.request.retries + 1
 
     logger.info(f"[review_task] Attempt {attempt}/{REVIEW_MAX_RETRIES} for PR#{pr_number}")

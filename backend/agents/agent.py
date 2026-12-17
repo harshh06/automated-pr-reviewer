@@ -5,7 +5,7 @@ import asyncio
 import copy
 
 from agents.llm_client import call_llm, parse_tool_call, format_tool_result, get_raw_model_content
-from agents.tools import agent_tools, set_tool_context
+from agents.tools import agent_tools, search_codebase, set_tool_context
 from shared.utils import get_namespace
 
 class AgentState(TypedDict):
@@ -14,6 +14,14 @@ class AgentState(TypedDict):
     namespace: str
     repo_url: str
     ref: str
+    use_rag: bool
+
+
+def _tools_for(state: AgentState) -> list:
+    """All tools, or all except vector search when RAG is turned off."""
+    if state.get("use_rag", True):
+        return agent_tools
+    return [t for t in agent_tools if t is not search_codebase]
 
 def call_llm_node(state: AgentState):
     """The node that actually queries the LLM with the available messaging history and tools."""
@@ -21,7 +29,7 @@ def call_llm_node(state: AgentState):
     domain = state.get("domain", "general")
 
     # We pass the shared array of tools
-    response = call_llm(messages, tools=agent_tools)
+    response = call_llm(messages, tools=_tools_for(state))
     raw_content = get_raw_model_content(response)
 
     tool_calls = parse_tool_call(response)
@@ -59,7 +67,7 @@ def call_tool_node(state: AgentState):
         tool_name = tc["name"]
         tool_args = tc.get("args", {})
         
-        func_map = {f.__name__: f for f in agent_tools}
+        func_map = {f.__name__: f for f in _tools_for(state)}
         func = func_map.get(tool_name)
         
         if func:
@@ -96,7 +104,7 @@ def create_specialized_agent():
     return graph.compile()
 
 
-async def run_agents_in_parallel(repo_url: str, pr_diff: str, ref: str = None) -> str:
+async def run_agents_in_parallel(repo_url: str, pr_diff: str, ref: str = None, use_rag: bool = True) -> str:
     """Orchestrator Node managing Fan-out and Aggregation behavior."""
     namespace = get_namespace(repo_url)
     
@@ -108,29 +116,30 @@ async def run_agents_in_parallel(repo_url: str, pr_diff: str, ref: str = None) -
     performance_agent_executor = create_specialized_agent()
     quality_agent_executor = create_specialized_agent()
     
-    print(f"\n--- Booting MULTI-AGENT ORCHESTRATOR for {repo_url} ---")
+    print(f"\n--- Booting MULTI-AGENT ORCHESTRATOR for {repo_url} (RAG {'on' if use_rag else 'off'}) ---")
+    tool_hint = "`search_codebase` or `read_file`" if use_rag else "`read_file` or `grep_code`"
     
     sec_instructions = (
         "You are a strict Security Expert reviewing a Pull Request. Focus SOLELY on: SQL injections, hardcoded keys, unvalidated input, insecure dependencies, auth flaws.\n"
-        f"You have access to `{repo_url}` via tools. CRITICAL: You MUST execute `search_codebase` or `read_file` to check for unintended side-effects in surrounding files BEFORE you write your review. Do not provide a final answer until you have called at least one tool.\n"
+        f"You have access to `{repo_url}` via tools. CRITICAL: You MUST execute {tool_hint} to check for unintended side-effects in surrounding files BEFORE you write your review. Do not provide a final answer until you have called at least one tool.\n"
         f"PR Diff:\n```diff\n{pr_diff}\n```\n\nAnalyze this explicitly for solely Security vulnerabilities."
     )
     perf_instructions = (
         "You are a strict Performance Expert reviewing a Pull Request. Focus SOLELY on: N+1 queries, unindexed searches, inefficient recursive loops, heavy memory allocations.\n"
-        f"You have access to `{repo_url}` via tools. CRITICAL: You MUST execute `search_codebase` or `read_file` to check for unintended side-effects in surrounding files BEFORE you write your review. Do not provide a final answer until you have called at least one tool.\n"
+        f"You have access to `{repo_url}` via tools. CRITICAL: You MUST execute {tool_hint} to check for unintended side-effects in surrounding files BEFORE you write your review. Do not provide a final answer until you have called at least one tool.\n"
         f"PR Diff:\n```diff\n{pr_diff}\n```\n\nAnalyze this explicitly for solely Performance blockages."
     )
     qual_instructions = (
         "You are a strict Code Quality Expert reviewing a Pull Request. Focus SOLELY on: Duplicate logic, terrible naming conventions, missing tests, absent error handling schemas.\n"
-        f"You have access to `{repo_url}` via tools. CRITICAL: You MUST execute `search_codebase` or `read_file` to check for unintended side-effects in surrounding files BEFORE you write your review. Do not provide a final answer until you have called at least one tool.\n"
+        f"You have access to `{repo_url}` via tools. CRITICAL: You MUST execute {tool_hint} to check for unintended side-effects in surrounding files BEFORE you write your review. Do not provide a final answer until you have called at least one tool.\n"
         f"PR Diff:\n```diff\n{pr_diff}\n```\n\nAnalyze this explicitly for solely Code Quality and readability improvements."
     )
     
     print("> Orchestrator: Dispatching sub-agents asynchronously...")
     # Fire all three isolated multi-turn graphs completely parallel asynchronously!
-    sec_task = security_agent_executor.ainvoke({"messages": [{"role": "user", "content": sec_instructions}], "domain": "Security", "namespace": namespace, "repo_url": repo_url, "ref": ref})
-    perf_task = performance_agent_executor.ainvoke({"messages": [{"role": "user", "content": perf_instructions}], "domain": "Performance", "namespace": namespace, "repo_url": repo_url, "ref": ref})
-    qual_task = quality_agent_executor.ainvoke({"messages": [{"role": "user", "content": qual_instructions}], "domain": "Quality", "namespace": namespace, "repo_url": repo_url, "ref": ref})
+    sec_task = security_agent_executor.ainvoke({"messages": [{"role": "user", "content": sec_instructions}], "domain": "Security", "namespace": namespace, "repo_url": repo_url, "ref": ref, "use_rag": use_rag})
+    perf_task = performance_agent_executor.ainvoke({"messages": [{"role": "user", "content": perf_instructions}], "domain": "Performance", "namespace": namespace, "repo_url": repo_url, "ref": ref, "use_rag": use_rag})
+    qual_task = quality_agent_executor.ainvoke({"messages": [{"role": "user", "content": qual_instructions}], "domain": "Quality", "namespace": namespace, "repo_url": repo_url, "ref": ref, "use_rag": use_rag})
 
     # Wait for all tools, searches, and reasoning blocks to complete globally.
     # Hard 5-minute cap: if any agent hangs (Gemini unresponsive), we don't wait forever.
