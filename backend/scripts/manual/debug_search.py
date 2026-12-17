@@ -1,8 +1,8 @@
 import os
 import sys
 
-# Make sure the backend root (parent of tests/) is on the path when running from anywhere
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# Make sure the backend root (parent of scripts/) is on the path when running from anywhere
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 
 from pinecone import Pinecone
 from google import genai

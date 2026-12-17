@@ -4,10 +4,10 @@ import hashlib
 from pinecone import Pinecone
 from google import genai
 import os
-from dotenv import load_dotenv
+from shared.config import PINECONE_INDEX, assert_safe_pinecone_index
 from shared.retry_utils import call_with_gemini_retry
 
-load_dotenv()
+assert_safe_pinecone_index(PINECONE_INDEX)
 
 # We only instantiate if the key exists to avoid hard crashes without env set
 pc_api_key = os.getenv("PINECONE_API_KEY")
@@ -16,9 +16,9 @@ index = None
 if pc:
     try:
         # This will query Pinecone to resolve the host. Fast fail if the index doesn't exist!
-        index = pc.Index("pr-reviewer")
+        index = pc.Index(PINECONE_INDEX)
     except Exception as e:
-        print(f"WARNING: Could not connect to Pinecone index 'pr-reviewer'. Did you create it in your dashboard? Initializing index as None.")
+        print(f"WARNING: Could not connect to Pinecone index '{PINECONE_INDEX}'. Did you create it in your dashboard? Initializing index as None.")
 
 gemini_api_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY", "")
 gemini_client = genai.Client(api_key=gemini_api_key) if gemini_api_key else None

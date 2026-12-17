@@ -1,10 +1,9 @@
 from google import genai
 from google.genai import types
 import os
-from dotenv import load_dotenv
+import shared.config  # noqa: F401  (loads the env file)
 from shared.retry_utils import call_with_gemini_retry
 
-load_dotenv()
 api_key = os.getenv("GEMINI_API_KEY")
 client = genai.Client(api_key=api_key) if api_key else None
 

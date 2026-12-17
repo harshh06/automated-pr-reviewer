@@ -1,0 +1,9 @@
+# Never send secrets or local artifacts to the Docker build context
+**/.env
+**/.env.*
+**/venv/
+**/.venv/
+**/__pycache__/
+**/.DS_Store
+.git/
+traces/

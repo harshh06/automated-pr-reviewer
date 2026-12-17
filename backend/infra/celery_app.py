@@ -12,11 +12,6 @@ Key settings explained:
 import os
 import sys
 from celery import Celery
-from dotenv import load_dotenv
-
-# Celery starts as a standalone process — it doesn't go through main.py.
-# We must explicitly load .env here so REDIS_URL and other vars are available.
-load_dotenv()
 
 # Ensure the backend root (parent of infra/) is on sys.path so forked worker
 # subprocesses can import project packages (retrieval, agents, shared, etc.)
@@ -24,7 +19,12 @@ _backend_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _backend_dir not in sys.path:
     sys.path.insert(0, _backend_dir)
 
+# Celery starts as a standalone process — it doesn't go through main.py,
+# so load the env file here (see shared/config.py).
+from shared.config import assert_safe_redis_url
+
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+assert_safe_redis_url(REDIS_URL)
 
 celery_app = Celery(
     "pr_reviewer",

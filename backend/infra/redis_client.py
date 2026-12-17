@@ -6,7 +6,10 @@ Reads REDIS_URL from environment (set in .env for local, Cloud Run env var in pr
 import os
 import redis
 
+from shared.config import assert_safe_redis_url
+
 REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+assert_safe_redis_url(REDIS_URL)
 
 # Restrict the connection pool to 10 connections max to prevent 
 # "ERR max number of clients reached" on the Redis Labs free tier.

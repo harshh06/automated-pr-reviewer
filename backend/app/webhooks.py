@@ -11,6 +11,7 @@ from infra.quota import check_user_quota, MAX_PRS_PER_USER
 from retrieval.ingestion import fetch_all_files, fetch_specific_files, chunk_files
 from retrieval.embeddings import store_chunks, delete_file_chunks, has_namespace
 
+from shared.config import OWNER_USERNAME
 from shared.utils import get_namespace
 
 webhook_router = APIRouter()
@@ -184,7 +185,7 @@ async def github_webhook(
                         total_lines += f.additions + f.deletions
 
                     # --- 3. PR SIZE LIMIT CHECK ---
-                    if author != "harshh06" and (
+                    if author != OWNER_USERNAME and (
                         len(files_changed) > MAX_PR_FILES or total_lines > MAX_PR_LINES
                     ):
                         msg = (

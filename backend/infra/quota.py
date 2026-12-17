@@ -17,7 +17,7 @@ MAX_PRS_PER_USER = 2
 MAX_TOTAL_PRS = 50
 QUOTA_TTL_SECONDS = 86400  # 24 hours
 
-OWNER_USERNAME = "harshh06"  # always bypasses quota
+from shared.config import OWNER_USERNAME  # always bypasses quota
 
 
 def check_user_quota(username: str) -> bool:

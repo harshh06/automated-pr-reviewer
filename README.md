@@ -13,9 +13,9 @@ When a developer opens a PR, GitHub fires a webhook to the FastAPI backend. From
 
 1. **Durable Task Queue** — webhook pushes a task to Redis and returns `202 Accepted` immediately, preventing GitHub webhook timeouts
 2. **Incremental ingestion** — a Celery worker picks up the job and re-embeds only the changed files into Pinecone
-3. **Multi-agent fan-out** — three specialized agents launch in parallel via `asyncio.gather()` inside the worker process
+3. **Multi-agent fan-out** — three specialized agents launch in parallel via `asyncio.gather()` inside the worker process; each agent is its own LangGraph tool-calling loop
 4. **RAG-powered analysis** — each agent uses tool calling (`search_codebase`, `read_file`, `grep_code`) to retrieve relevant context
-5. **Aggregated review** — findings from all three agents are merged into a single structured Markdown comment posted directly on the PR
+5. **Aggregated review** — a final LLM call merges the three agents' findings into a single Markdown comment, posted on the PR
 
 ```mermaid
 graph TD
@@ -24,17 +24,18 @@ graph TD
     Redis --> C(Celery Worker)
     C --> D{Incremental Ingestion}
     D -->|Sync changed files| E[(Pinecone Vector DB)]
-    D --> F[LangGraph Orchestrator]
+    D --> F[Orchestrator: asyncio.gather]
 
     F -->|asyncio.gather| G[🔒 Security Agent]
     F -->|asyncio.gather| H[⚡ Performance Agent]
     F -->|asyncio.gather| I[📋 Quality Agent]
 
-    G <-->|search_codebase / read_file| E
-    H <-->|search_codebase / read_file| E
-    I <-->|search_codebase / read_file| E
+    G <-->|search_codebase| E
+    H <-->|search_codebase| E
+    I <-->|search_codebase| E
+    G & H & I <-->|read_file / grep_code| GH[GitHub API]
 
-    G --> J[Aggregator Node]
+    G --> J[Aggregator: LLM call]
     H --> J
     I --> J
 
@@ -49,9 +50,9 @@ graph TD
 |---|---|
 | Backend | FastAPI, Uvicorn, Python 3.11 |
 | Task Queue / Broker | Celery + Redis Labs |
-| Agent Orchestration | LangGraph |
+| Agent Orchestration | LangGraph (per-agent tool loop) + `asyncio.gather` (fan-out) |
 | Vector Database | Pinecone (serverless) |
-| Embeddings | `gemini-embedding-2-preview` (768 dimensions) |
+| Embeddings | `gemini-embedding-2` (768 dimensions) |
 | LLM | Google GenAI SDK — `gemini-2.5-flash-lite` |
 | GitHub Integration | PyGithub, HMAC-SHA256 webhook verification |
 
@@ -84,7 +85,7 @@ Moving from a single agent to three parallel agents immediately caused problems.
 
 The fix was extracting all API logic into a centralized `retry_utils.py` module. It uses an exponential backoff strategy with randomized jitter to handle `503` server spikes gracefully, and fast-fails on unrecoverable Daily Quota limits. 
 
-Additionally, because Gemini 3.5 requires `thought_signatures` for tool calls, the code was updated to pass native `types.Content` objects directly through the message chain, avoiding complex JSON parsing errors during retries.
+Additionally, because Gemini 3 models require `thought_signatures` to be sent back on tool calls, the code was updated to pass native `types.Content` objects directly through the message chain, avoiding complex JSON parsing errors during retries.
 
 ### Webhook Timeouts and Thread Blocking
 
@@ -101,8 +102,8 @@ A durable queue introduced two new challenges:
 2. **Redis Connection Limits:** Scaling the app caused Uvicorn and Celery to open dozens of connection pools, instantly crashing the Redis Labs free tier limit (30 max connections).
 
 **The Solution:** 
-- The webhook now instantly posts a "⏳ **Queued**" placeholder comment to the PR *before* passing the job to Celery, along with the `comment_id`. When the Celery worker finishes, it perfectly overwrites the placeholder with the final review. If the worker encounters a non-recoverable error (like a completely exhausted API quota), it edits the placeholder to explain the exact failure reason.
-- Strict connection limits (`broker_pool_limit=10`, `redis_max_connections=20`) were enforced across the stack to guarantee the app remains perfectly stable on the free tier, no matter how many Cloud Run instances spin up.
+- The webhook now instantly posts a "⏳ **Queued**" placeholder comment to the PR *before* passing the job to Celery, along with the `comment_id`. When the Celery worker finishes, it overwrites the placeholder with the final review. If the worker encounters a non-recoverable error (like a completely exhausted API quota), it edits the placeholder to explain the exact failure reason.
+- Strict connection limits (`broker_pool_limit=10`, `redis_max_connections=20`) were set across the stack so a single instance stays within the free tier's 30-connection limit. Running more instances would need a larger Redis plan or a cap on Cloud Run's max instances.
 
 ---
 
@@ -118,8 +119,8 @@ A durable queue introduced two new challenges:
 ### Installation
 
 ```bash
-git clone https://github.com/yourusername/pr-sentinel
-cd pr-sentinel
+git clone https://github.com/harshh06/automated-pr-reviewer
+cd automated-pr-reviewer
 python -m venv venv
 source venv/bin/activate
 cd backend
@@ -157,10 +158,27 @@ PYTHONPATH=$(pwd) celery -A infra.celery_app worker --loglevel=info --concurrenc
 Expose your local server with ngrok for webhook testing:
 
 ```bash
-ngrok http 8000
+ngrok http 8080
 ```
 
 Then add `https://your-ngrok-url/webhook` as a webhook in your GitHub repo settings (select "Pull requests" event).
+
+### Local development (isolated from production)
+
+Use a local Redis and a separate Pinecone index so local runs never touch production:
+
+```bash
+docker compose up -d                       # local Redis on :6379
+cd backend
+cp .env.dev.example .env.dev               # fill in keys; set PINECONE_INDEX=pr-reviewer-dev
+pip install -r requirements-dev.txt
+pytest                                     # unit tests
+
+ENV_FILE=.env.dev uvicorn app.main:app --reload --port 8080
+ENV_FILE=.env.dev celery -A infra.celery_app worker --loglevel=info --concurrency=2
+```
+
+With `APP_ENV=dev`, the app refuses to start if `REDIS_URL` isn't local or `PINECONE_INDEX` is the production index.
 
 ---
 
@@ -185,15 +203,18 @@ automated-pr-reviewer/
 │   │   ├── redis_client.py  # Centralized Redis connection manager
 │   │   └── tasks.py         # Celery task definitions (ingest, review)
 │   ├── shared/
+│   │   ├── config.py        # Env loading (ENV_FILE), app settings, dev safety guards
 │   │   ├── retry_utils.py   # Centralized Gemini API retry & backoff logic
 │   │   └── utils.py         # Shared helpers (namespace derivation)
-│   ├── tests/               # Unit tests and manual debug scripts
+│   ├── scripts/manual/      # Debug scripts that call live services (not unit tests)
+│   ├── tests/               # Unit tests (pytest)
 │   ├── requirements.txt
-│   └── .env
+│   ├── requirements-dev.txt
+│   ├── .env.dev.example     # Template for the isolated local config
+│   └── Procfile             # Process definitions for deployment
 ├── Dockerfile           # Multi-process container (uvicorn + celery)
-├── Procfile             # Process definitions for deployment
-├── .gitignore
-├── milestones.md
+├── docker-compose.yml   # Local Redis for development
+├── V2_PLAN.md
 └── README.md
 ```
 

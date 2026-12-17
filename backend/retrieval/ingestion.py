@@ -1,6 +1,8 @@
 import os
 from github import Github
 
+import shared.config  # noqa: F401  (loads the env file)
+
 # Filter extensions for code ingestion
 ALLOWED_EXTENSIONS = {".py", ".ts", ".js", ".tsx", ".java", ".go", ".rb", ".cpp", ".md"}
 IGNORED_DIRS = {"node_modules", ".git", "build", "dist", "__pycache__"}
