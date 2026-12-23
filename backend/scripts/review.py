@@ -7,10 +7,14 @@ Usage (from backend/):
     ENV_FILE=.env.dev venv/bin/python -m scripts.review owner/repo#123
     ENV_FILE=.env.dev venv/bin/python -m scripts.review https://github.com/owner/repo/pull/123 --no-rag
 
+With RAG on (the default), a repo that isn't in PINECONE_INDEX yet is indexed
+automatically (default branch only). Repos with more than AUTO_INDEX_MAX_FILES
+indexable files ask for confirmation first. If the index is unreachable or
+indexing is declined, the review runs with RAG off and the output says so.
+
 Options:
     --no-rag    Don't give agents the vector-search tool (no Pinecone needed).
-    --ingest    Index the repo's default branch into PINECONE_INDEX first,
-                if that repo isn't indexed yet.
+    --yes       Index large repos without asking (for scripts).
     --dry-run   Fetch the PR and print the diff summary, but don't call the LLM.
     --out DIR   Where to write the review (default: backend/runs/).
 """
@@ -69,45 +73,65 @@ def fetch_pr(gh, repo_full_name: str, pr_number: int) -> dict:
     }
 
 
-def ensure_index(repo_url: str, gh) -> None:
-    """Index the default branch if this repo isn't in PINECONE_INDEX yet."""
+AUTO_INDEX_MAX_FILES = 300  # above this, ask before indexing
+
+
+def confirm(question: str, assume_yes: bool) -> bool:
+    """Ask y/N on the terminal. Without a terminal (scripts, CI), only --yes says yes."""
+    if assume_yes:
+        return True
+    if not sys.stdin.isatty():
+        return False
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+
+
+def prepare_index(repo_url: str, repo_full_name: str, gh, assume_yes: bool) -> bool:
+    """
+    Make sure the repo's default branch is in PINECONE_INDEX, indexing it if needed.
+    Returns True if RAG can be used, False to run the review with RAG off.
+    """
+    # Imported here: retrieval.embeddings contacts Pinecone at import time.
     from retrieval.embeddings import has_namespace, index, store_chunks
-    from retrieval.ingestion import chunk_files, fetch_all_files
+    from retrieval.ingestion import chunk_files, fetch_all_files, list_indexable_paths
 
     if index is None:
-        sys.exit(f"--ingest: Pinecone index '{PINECONE_INDEX}' isn't reachable. Create it first.")
+        print(
+            f"Index: Pinecone index '{PINECONE_INDEX}' isn't reachable, so this review "
+            "runs with RAG off. Create the index, or pass --no-rag to skip this check."
+        )
+        return False
+
     namespace = get_namespace(repo_url)
     if has_namespace(namespace):
-        print(f"Index: '{namespace}' already indexed in '{PINECONE_INDEX}'.")
-        return
-    print(f"Index: indexing default branch of {repo_url} into '{PINECONE_INDEX}'...")
+        print(f"Index: '{namespace}' is already indexed in '{PINECONE_INDEX}'.")
+        return True
+
+    repo = gh.get_repo(repo_full_name)
+    n_files = len(list_indexable_paths(repo, repo.default_branch))
+    if n_files > AUTO_INDEX_MAX_FILES and not confirm(
+        f"Index: {repo_full_name} has {n_files} indexable files. Indexing means about "
+        f"{n_files} GitHub requests plus embedding calls on your Gemini quota. Continue?",
+        assume_yes,
+    ):
+        print("Index: skipped, so this review runs with RAG off. Use --yes to index without asking.")
+        return False
+
+    print(f"Index: indexing {n_files} files from the default branch into '{PINECONE_INDEX}'...")
     chunks = chunk_files(fetch_all_files(repo_url, gh))
     if chunks:
         store_chunks(chunks, namespace)
     print(f"Index: stored {len(chunks)} chunks.")
-
-
-def warn_if_index_empty(repo_url: str) -> None:
-    from retrieval.embeddings import has_namespace, index
-
-    if index is None or not has_namespace(get_namespace(repo_url)):
-        print(
-            f"WARNING: no vectors for this repo in '{PINECONE_INDEX}', so search_codebase "
-            "will return nothing. Use --ingest, or --no-rag to compare fairly."
-        )
+    return True
 
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Review a GitHub PR locally (never posts).")
     parser.add_argument("target", help="owner/repo#123 or a GitHub PR URL")
     parser.add_argument("--no-rag", action="store_true", help="disable the vector-search tool")
-    parser.add_argument("--ingest", action="store_true", help="index the default branch first if needed")
+    parser.add_argument("--yes", action="store_true", help="index large repos without asking")
     parser.add_argument("--dry-run", action="store_true", help="fetch the PR only; no LLM calls")
     parser.add_argument("--out", type=Path, default=BACKEND_DIR / "runs", help="output directory")
     args = parser.parse_args(argv)
-
-    if args.no_rag and args.ingest:
-        parser.error("--ingest and --no-rag together make no sense")
 
     try:
         repo_full_name, pr_number = parse_target(args.target)
@@ -131,11 +155,8 @@ def main(argv=None) -> int:
             print(f"     {f['status']:>9}  +{f['additions']:<4} -{f['deletions']:<4} {f['filename']}")
         return 0
 
-    use_rag = not args.no_rag
-    if args.ingest:
-        ensure_index(repo_url, gh_client)
-    elif use_rag:
-        warn_if_index_empty(repo_url)
+    # The header of the saved review records the mode actually used.
+    use_rag = not args.no_rag and prepare_index(repo_url, repo_full_name, gh_client, args.yes)
 
     from agents.agent import run_agents_in_parallel
 

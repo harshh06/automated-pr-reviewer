@@ -24,33 +24,36 @@ def is_allowed(file_path: str):
         return False
     return True
 
+def list_indexable_paths(repo, ref: str) -> list:
+    """Paths at `ref` that ingestion would index. One API call (recursive git tree)."""
+    tree = repo.get_git_tree(ref, recursive=True)
+    return [e.path for e in tree.tree if e.type == "blob" and is_allowed(e.path)]
+
+
 def fetch_all_files(repo_url: str, client: Github = None):
     """Recursively fetch repository files via PyGithub for full ingestion."""
     client = client or gh_client
     if not client:
         print("WARNING: GITHUB_TOKEN not set. Cannot fetch all files.")
         return []
-    
+
     repo_name = repo_url.replace("https://github.com/", "").replace("http://github.com/", "")
     repo = client.get_repo(repo_name)
-    
+
     files = []
     try:
-        default_branch = repo.default_branch
         # Using git_tree for recursive fetch is way more API-efficient than get_contents("") recursively
-        tree = repo.get_git_tree(default_branch, recursive=True)
-        for element in tree.tree:
-            if element.type == "blob" and is_allowed(element.path):
-                file_content = repo.get_contents(element.path)
-                try:
-                    text = file_content.decoded_content.decode("utf-8")
-                    files.append({"file_path": element.path, "content": text})
-                    print(f"Fetched {element.path}")
-                except Exception as e:
-                    print(f"Skipping {element.path} due to decode error: {e}")
+        for path in list_indexable_paths(repo, repo.default_branch):
+            file_content = repo.get_contents(path)
+            try:
+                text = file_content.decoded_content.decode("utf-8")
+                files.append({"file_path": path, "content": text})
+                print(f"Fetched {path}")
+            except Exception as e:
+                print(f"Skipping {path} due to decode error: {e}")
     except Exception as e:
         print(f"Error fetching full repo tree: {e}")
-        
+
     return files
 
 def fetch_specific_files(repo_url: str, changed_files: list, ref: str = None, client: Github = None):
