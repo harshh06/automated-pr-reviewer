@@ -1,11 +1,13 @@
 # embeddings.py
 import hashlib
+import time
 
 from pinecone import Pinecone
 from google import genai
 import os
 from shared.config import PINECONE_INDEX, assert_safe_pinecone_index
 from shared.retry_utils import call_with_gemini_retry
+from shared.tracing import record
 
 assert_safe_pinecone_index(PINECONE_INDEX)
 
@@ -28,12 +30,15 @@ def embed(texts: list[str]) -> list[list[float]]:
     if not gemini_client:
         raise ValueError("GEMINI_API_KEY is not defined.")
 
+    started = time.monotonic()
     result = call_with_gemini_retry(
         gemini_client.models.embed_content,
         model="gemini-embedding-2",
         contents=texts,
         config=genai.types.EmbedContentConfig(output_dimensionality=768)
     )
+    record("embed", model="gemini-embedding-2", texts=len(texts),
+           seconds=round(time.monotonic() - started, 2))
     return [e.values for e in result.embeddings]
 
 def store_chunks(chunks: list[dict], namespace: str):

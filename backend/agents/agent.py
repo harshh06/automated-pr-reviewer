@@ -3,9 +3,11 @@ from typing import TypedDict, Annotated, List, Dict, Any
 import operator
 import asyncio
 import copy
+import time
 
 from agents.llm_client import call_llm, parse_tool_call, format_tool_result, get_raw_model_content
 from agents.tools import agent_tools, search_codebase, set_tool_context
+from shared.tracing import record
 from shared.utils import get_namespace
 
 class AgentState(TypedDict):
@@ -29,7 +31,7 @@ def call_llm_node(state: AgentState):
     domain = state.get("domain", "general")
 
     # We pass the shared array of tools
-    response = call_llm(messages, tools=_tools_for(state))
+    response = call_llm(messages, tools=_tools_for(state), agent=domain)
     raw_content = get_raw_model_content(response)
 
     tool_calls = parse_tool_call(response)
@@ -70,15 +72,26 @@ def call_tool_node(state: AgentState):
         func_map = {f.__name__: f for f in _tools_for(state)}
         func = func_map.get(tool_name)
         
+        error = None
+        started = time.monotonic()
         if func:
             try:
                 print(f"[{state.get('domain', 'Agent').upper()}] Executing tool '{tool_name}'...")
                 result = func(**tool_args)
             except Exception as e:
+                error = f"{type(e).__name__}: {e}"
                 result = f"Error executing {tool_name}: {str(e)}"
         else:
+            error = "unknown tool"
             result = f"Unknown tool: {tool_name}"
-            
+
+        result = str(result)
+        record(
+            "tool", agent=state.get("domain", "-"), tool=tool_name,
+            args={k: str(v)[:200] for k, v in tool_args.items()},
+            seconds=round(time.monotonic() - started, 2),
+            result_chars=len(result), error=error,
+        )
         tool_results.append(format_tool_result(tool_name, result))
             
     return {"messages": tool_results}
@@ -172,7 +185,7 @@ async def run_agents_in_parallel(repo_url: str, pr_diff: str, ref: str = None, u
     )
     
     # Run the synchronous LLM call in a thread to keep the event loop responsive
-    agg_response = await asyncio.to_thread(call_llm, [{"role": "user", "content": aggregator_instruction}], [])
+    agg_response = await asyncio.to_thread(call_llm, [{"role": "user", "content": aggregator_instruction}], [], "Aggregator")
     
     final_review = getattr(agg_response, "text", None)
     if final_review is None and getattr(agg_response, "candidates", None) and agg_response.candidates:

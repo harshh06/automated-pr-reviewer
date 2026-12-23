@@ -159,29 +159,42 @@ def main(argv=None) -> int:
     use_rag = not args.no_rag and prepare_index(repo_url, repo_full_name, gh_client, args.yes)
 
     from agents.agent import run_agents_in_parallel
-
-    started = time.monotonic()
-    review = asyncio.run(
-        run_agents_in_parallel(
-            repo_url=repo_url,
-            pr_diff=build_pr_diff(pr["files"]),
-            ref=pr["head_sha"],
-            use_rag=use_rag,
-        )
-    )
-    elapsed = time.monotonic() - started
+    from shared.tracing import end_trace, format_summary, start_trace
 
     now = datetime.now()
     path = output_path(args.out, repo_full_name, pr_number, now)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    trace_path = path.with_suffix(".trace.jsonl")
+
+    # Trace only the review itself (indexing above is a one-off cost).
+    trace = start_trace(path=trace_path)
+    started = time.monotonic()
+    try:
+        review = asyncio.run(
+            run_agents_in_parallel(
+                repo_url=repo_url,
+                pr_diff=build_pr_diff(pr["files"]),
+                ref=pr["head_sha"],
+                use_rag=use_rag,
+            )
+        )
+    finally:
+        # Print the summary even if the review failed: that's when it helps most.
+        elapsed = time.monotonic() - started
+        end_trace()
+        summary = trace.summary()
+        print("\n" + format_summary(summary))
+        print(f"Trace saved to {trace_path}")
+
+    cost = summary["totals"]["cost_usd"]
     header = (
         f"<!-- {repo_full_name}#{pr_number} @ {pr['head_sha'][:7]} | "
-        f"rag={'on' if use_rag else 'off'} | {elapsed:.1f}s | {now.isoformat(timespec='seconds')} -->\n\n"
+        f"rag={'on' if use_rag else 'off'} | {elapsed:.1f}s | ${cost:.4f} | "
+        f"trace {trace.run_id} | {now.isoformat(timespec='seconds')} -->\n\n"
     )
     path.write_text(header + review)
 
     print("\n" + review)
-    print(f"\nDone in {elapsed:.1f}s. Saved to {path}")
+    print(f"\nDone in {elapsed:.1f}s, ${cost:.4f}. Saved to {path}")
     return 0
 
 

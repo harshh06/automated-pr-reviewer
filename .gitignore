@@ -10,3 +10,6 @@ backend/.venv/
 **/__pycache__/
 .pytest_cache/
 backend/runs/
+
+# Personal notes (not for GitHub)
+docs/ENGINEERING_LOG.md
