@@ -12,7 +12,7 @@ Effort: **S** = a few hours · **M** = 1–2 days · **L** = 3+ days
 
 Listed in build order. Each task notes its value.
 
-### 0.1 Dev isolation (S): prerequisite
+### 0.1 Dev isolation (S): prerequisite ✅
 - `docker-compose.yml` with a local Redis.
 - `backend/.env.dev` (gitignored), with `.env.dev.example` committed. Select it with `ENV_FILE=.env.dev`.
 - Configurable Pinecone index name (`PINECONE_INDEX`, dev = `pr-reviewer-dev`).
@@ -20,7 +20,7 @@ Listed in build order. Each task notes its value.
 - Later: a separate "sentinel-dev" GitHub App for end-to-end webhook tests.
 - **Done when:** local runs can't touch production's Redis queue, Pinecone index or GitHub App.
 
-### 0.2 Cleanup and README overclaim fix (S): prerequisite, and recruiters may open the repo now
+### 0.2 Cleanup and README overclaim fix (S): prerequisite, and recruiters may open the repo now ✅
 - Remove the debug print in `agent.py` and the stray root test script.
 - Remove the public demo `/chat` endpoint, which let anyone spend Gemini quota.
 - Add a `.dockerignore` so a local build can't copy `.env` into the image.
@@ -29,15 +29,15 @@ Listed in build order. Each task notes its value.
 - Python 3.11 venv and `requirements-dev.txt`.
 - README: fix the ngrok port, model names and clone URL. Delete the overclaims ("perfectly stable", "no matter how many instances", "LangGraph Orchestrator / Aggregator Node"). The full rewrite with results comes last.
 
-### 0.3 CLI review runner (M): the foundation for everything after it
+### 0.3 CLI review runner (M): the foundation for everything after it ✅
 - `python -m scripts.review owner/repo#123` fetches a real PR, runs the pipeline and writes the review to a local file. It never posts to GitHub and skips the webhook and Celery.
 
-### 1. Tiny tracing (S)
+### 1. Tiny tracing (S) ✅
 - One JSONL line per LLM call or agent run: agent, model, tokens in/out, cost, latency, tool calls, error.
 - A summary at the end of each CLI run (total cost, total time, cost and time per agent).
 - **Not yet:** a trace viewer, Langfuse or OpenTelemetry (that's v2.1).
 
-### 2. Orchestration decision (S)
+### 2. Orchestration decision (S) ✅
 - **Decision:** keep LangGraph for each agent's tool loop, where it's really used. Fan out to the three agents with plain `asyncio.gather` and aggregate in plain code.
 - Make the README describe exactly that. This is decided before #3 so the orchestration isn't rewritten twice.
 

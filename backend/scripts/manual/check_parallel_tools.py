@@ -38,7 +38,7 @@ def main() -> int:
     }]
 
     # Call 1: the model should request three tools at once.
-    first = call_llm(messages, tools=[grep_code], agent="Check", force_tools=True)
+    first = call_llm(messages, tools=[grep_code], agent="Check", tool_mode="ANY")
     calls = parse_tool_call(first) or []
     print(f"Call 1: model requested {len(calls)} tool call(s): {[c['args'] for c in calls]}")
     if len(calls) < 2:

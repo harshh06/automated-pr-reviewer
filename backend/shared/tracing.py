@@ -72,6 +72,7 @@ class Trace:
         totals = {"llm_calls": 0, "tool_calls": 0, "embed_calls": 0, "errors": 0, "empty_responses": 0,
                   "input_tokens": 0, "output_tokens": 0, "cost_usd": 0.0}
         unpriced = set()
+        budget_hit = set()
         for e in self.events:
             a = agents.setdefault(e.get("agent", "-"), {
                 "llm_calls": 0, "tool_calls": 0, "input_tokens": 0,
@@ -98,11 +99,14 @@ class Trace:
                 totals["tool_calls"] += 1
             elif e["kind"] == "embed":
                 totals["embed_calls"] += 1
+            elif e["kind"] == "tool_budget_reached":
+                budget_hit.add(e.get("agent"))
         for a in agents.values():
             for key in ("input_tokens", "output_tokens", "cost_usd"):
                 totals[key] += a[key]
         totals["seconds"] = round(time.monotonic() - self._started, 1)
         totals["unpriced_models"] = sorted(m for m in unpriced if m)
+        totals["tool_budget_reached"] = sorted(a for a in budget_hit if a)
         return {"run_id": self.run_id, "totals": totals, "agents": agents}
 
 
@@ -148,6 +152,8 @@ def format_summary(summary: dict) -> str:
             f"  WARNING: {t['empty_responses']} empty LLM response(s); "
             "check finish_reason in the trace file"
         )
+    if t["tool_budget_reached"]:
+        lines.append(f"  NOTE: tool budget reached by {', '.join(t['tool_budget_reached'])}")
     if t["unpriced_models"]:
         lines.append(f"  (no price for {', '.join(t['unpriced_models'])}: cost shown as $0)")
     return "\n".join(lines)

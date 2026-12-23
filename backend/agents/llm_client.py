@@ -10,7 +10,7 @@ api_key = os.getenv("GEMINI_API_KEY")
 client = genai.Client(api_key=api_key) if api_key else None
 MODEL = os.getenv("LLM_MODEL", "gemini-2.5-flash-lite")
 
-def call_llm(messages, tools, agent: str = "-", force_tools: bool = False):
+def call_llm(messages, tools, agent: str = "-", tool_mode: str = None):
     """
     Standard interface to call the LLM regardless of provider.
 
@@ -19,8 +19,11 @@ def call_llm(messages, tools, agent: str = "-", force_tools: bool = False):
       - Raw Gemini Content objects (preserved from a previous response to keep
         thought_signatures intact).
 
-    force_tools=True requires the model to call a tool this turn (Gemini's
-    function-calling mode ANY). Agents don't use it; it's for checks/tests.
+    tool_mode overrides Gemini's function-calling mode for this turn:
+      None   -> AUTO: the model decides whether to call a tool
+      "ANY"  -> the model must call a tool (used by checks/tests)
+      "NONE" -> the model may not call tools and must answer in text
+                (used when an agent has spent its tool budget)
 
     Returns the raw Gemini response object.
     """
@@ -42,8 +45,8 @@ def call_llm(messages, tools, agent: str = "-", force_tools: bool = False):
                 # traces) every tool call.
                 automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
                 tool_config=types.ToolConfig(
-                    function_calling_config=types.FunctionCallingConfig(mode="ANY")
-                ) if force_tools and tools else None,
+                    function_calling_config=types.FunctionCallingConfig(mode=tool_mode)
+                ) if tool_mode and tools else None,
             ),
         )
     except Exception as e:
@@ -53,7 +56,7 @@ def call_llm(messages, tools, agent: str = "-", force_tools: bool = False):
 
     input_tokens, output_tokens = usage_tokens(response)
     record(
-        "llm", agent=agent, model=MODEL,
+        "llm", agent=agent, model=MODEL, tool_mode=tool_mode,
         seconds=round(time.monotonic() - started, 2),
         input_tokens=input_tokens, output_tokens=output_tokens,
         cost_usd=llm_cost(MODEL, input_tokens, output_tokens),

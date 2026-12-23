@@ -13,8 +13,8 @@ When a developer opens a PR, GitHub fires a webhook to the FastAPI backend. From
 
 1. **Durable Task Queue** — webhook pushes a task to Redis and returns `202 Accepted` immediately, preventing GitHub webhook timeouts
 2. **Incremental ingestion** — a Celery worker picks up the job and re-embeds only the changed files into Pinecone
-3. **Multi-agent fan-out** — three specialized agents launch in parallel via `asyncio.gather()` inside the worker process; each agent is its own LangGraph tool-calling loop
-4. **RAG-powered analysis** — each agent uses tool calling (`search_codebase`, `read_file`, `grep_code`) to retrieve relevant context
+3. **Multi-agent fan-out** — three specialized agents run concurrently via `asyncio.gather()` inside the worker process. Each agent is its own LangGraph loop (LLM → tools → LLM …), capped at 5 tool rounds per agent
+4. **Tool use** — agents call `search_codebase` (semantic search in Pinecone), `read_file` and `grep_code` (GitHub, at the PR's commit) to pull in context beyond the diff. Every tool call runs through the agent's own loop, so each one is logged and traced
 5. **Aggregated review** — a final LLM call merges the three agents' findings into a single Markdown comment, posted on the PR
 
 ```mermaid
@@ -42,6 +42,14 @@ graph TD
     J -->|PyGithub| K[Posts review comment on PR]
 ```
 
+### Orchestration: what LangGraph does and doesn't do
+
+- **LangGraph runs each agent's tool loop**: the agent's message state, the routing between "call the LLM" and "run the requested tools", and the cycle between them.
+- **The fan-out is plain `asyncio.gather`**: three independent agents need no shared graph.
+- **The merge is a single LLM call** that combines the three answers into the PR comment.
+- **The Gemini SDK's automatic function calling is turned off.** By default the SDK runs Python tools itself inside one API call, which would bypass the agent loop and hide every tool call from logging and tracing.
+- **Each agent has a tool budget** (5 rounds). After that, the next call forbids tools so the agent must answer. This bounds cost per review.
+
 ---
 
 ## Tech Stack
@@ -55,10 +63,11 @@ graph TD
 | Embeddings | `gemini-embedding-2` (768 dimensions) |
 | LLM | Google GenAI SDK — `gemini-2.5-flash-lite` |
 | GitHub Integration | PyGithub, HMAC-SHA256 webhook verification |
+| Observability | Per-review tracing: one JSONL event per LLM, tool and embedding call (tokens, cost, latency, finish reason) |
 
 ---
 
-## Sample PR Review Output
+## Sample PR Review Output (illustrative)
 
 ```
 ## 🤖 Automated PR Review
@@ -180,6 +189,28 @@ ENV_FILE=.env.dev celery -A infra.celery_app worker --loglevel=info --concurrenc
 
 With `APP_ENV=dev`, the app refuses to start if `REDIS_URL` isn't local or `PINECONE_INDEX` is the production index.
 
+### Review a PR from the terminal
+
+Runs the full multi-agent review on any GitHub PR without posting anything, and without the webhook, Celery or Redis:
+
+```bash
+cd backend
+ENV_FILE=.env.dev venv/bin/python -m scripts.review owner/repo#123            # RAG on (indexes the repo if needed)
+ENV_FILE=.env.dev venv/bin/python -m scripts.review owner/repo#123 --no-rag   # no Pinecone
+ENV_FILE=.env.dev venv/bin/python -m scripts.review owner/repo#123 --dry-run  # PR summary only, no LLM calls
+```
+
+The review is saved to `backend/runs/` with a trace file next to it, and a summary is printed:
+
+```
+Trace 46b6c2a8c573: 9 LLM calls, 5 tool calls, 0 embedding calls, 0 errors
+  tokens 13,469 in / 2,183 out, cost $0.0022, 8.9s
+  Performance  3 LLM (2.3s), 2 tools [grep_codex1, read_filex1], $0.0005
+  Quality      2 LLM (3.1s), 1 tools [grep_codex1], $0.0003
+  Security     3 LLM (6.2s), 2 tools [grep_codex1, read_filex1], $0.0012
+  Aggregator   1 LLM (1.6s), 0 tools [none], $0.0003
+```
+
 ---
 
 ## Project Structure
@@ -204,9 +235,12 @@ automated-pr-reviewer/
 │   │   └── tasks.py         # Celery task definitions (ingest, review)
 │   ├── shared/
 │   │   ├── config.py        # Env loading (ENV_FILE), app settings, dev safety guards
+│   │   ├── tracing.py       # Per-review tracing: JSONL events, cost, per-agent summary
 │   │   ├── retry_utils.py   # Centralized Gemini API retry & backoff logic
 │   │   └── utils.py         # Shared helpers (namespace derivation)
-│   ├── scripts/manual/      # Debug scripts that call live services (not unit tests)
+│   ├── scripts/
+│   │   ├── review.py        # CLI: review any PR locally, never posts
+│   │   └── manual/          # Debug scripts that call live services (not unit tests)
 │   ├── tests/               # Unit tests (pytest)
 │   ├── requirements.txt
 │   ├── requirements-dev.txt

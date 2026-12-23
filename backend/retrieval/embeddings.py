@@ -67,7 +67,9 @@ def store_chunks(chunks: list[dict], namespace: str):
 
 def search(query: str, namespace: str, top_k: int = 5) -> list[dict]:
     if not index:
-        return []
+        # Raise rather than return []: an empty list would tell the agent
+        # "no matches" when the real problem is that search is unavailable.
+        raise RuntimeError(f"Pinecone index '{PINECONE_INDEX}' is not available")
         
     query_vector = embed([query])[0]
     results = index.query(
